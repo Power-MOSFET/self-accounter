@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F2F5F9">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="本地离线的个人记账应用">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="记账">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>记账</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script>
+    // 在样式生效前应用上次的主题，避免深色模式启动闪白。
+    try {
+      var pref = localStorage.getItem('jizhang.theme') || 'system';
+      var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div id="app" class="app">
+    <div class="boot">
+      <div class="boot-mark" aria-hidden="true">¥</div>
+      <div class="boot-title">记账</div>
+      <div class="boot-sub">正在打开账本</div>
+    </div>
+  </div>
+  <div id="layer-root"></div>
+  <div id="picker-root"></div>
+  <div id="dialog-root"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="update-banner" class="update-banner" hidden>
+    <span>新版本已就绪</span>
+    <button type="button" class="text-btn" data-action="reload-app">刷新</button>
+  </div>
+  <input type="file" id="import-file" accept=".json,.csv,application/json,text/csv" hidden>
+  <input type="file" id="background-file" accept="image/*" hidden>
+  <noscript><div class="noscript">需要启用 JavaScript 才能使用记账。</div></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
