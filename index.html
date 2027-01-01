@@ -40,7 +40,8 @@
     <span>新版本已就绪</span>
     <button type="button" class="text-btn" data-action="reload-app">刷新</button>
   </div>
-  <input type="file" id="import-file" accept=".json,.csv,application/json,text/csv" hidden>
+  <!-- 不限制 accept：部分 Android 文件选择器把下载的 .json 标为 octet-stream/text/plain，严格过滤会让备份在选择器里变灰或消失。文件类型由 handleImportFile 校验。 -->
+  <input type="file" id="import-file" hidden>
   <input type="file" id="background-file" accept="image/*" hidden>
   <noscript><div class="noscript">需要启用 JavaScript 才能使用记账。</div></noscript>
   <script type="module" src="js/app.js"></script>

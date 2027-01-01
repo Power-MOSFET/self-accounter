@@ -2295,7 +2295,8 @@ function downloadFile(file) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  // 给手机浏览器的下载管理器留足接管时间；备份文件很小，保留临时链接更久更稳。
+  setTimeout(() => URL.revokeObjectURL(url), 600000);
 }
 
 async function deliverFile(file, preferShare) {
