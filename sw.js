@@ -1,5 +1,5 @@
 // 离线缓存：版本号随发布更新；安装新版本后页面会提示刷新。
-const CACHE_NAME = 'jizhang-v1.1.2';
+const CACHE_NAME = 'jizhang-v1.1.3';
 const ASSETS = [
   './',
   './index.html',

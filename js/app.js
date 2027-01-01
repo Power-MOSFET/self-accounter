@@ -35,6 +35,11 @@ const FALLBACK_ACC = { id: '', name: '未知账户', kind: 'other', parentId: nu
 const CHART_MIN_ZOOM = 0.5;
 const CHART_MAX_ZOOM = 2.5;
 const CHART_ZOOM_STEP = 1.25;
+// 图表横向滑动的惯性：速度单位 px/ms，指数摩擦衰减。
+const CHART_INERTIA_MAX_VELOCITY = 3.2;
+const CHART_INERTIA_MIN_VELOCITY = 0.06;
+const CHART_INERTIA_STOP_VELOCITY = 0.018;
+const CHART_INERTIA_FRICTION = 0.0052;
 
 const DEFAULT_FILTERS = () => ({ q: '', type: 'all', categoryId: 'all', accountId: 'all', dateFrom: '', dateTo: '', recordedFrom: '', recordedTo: '' });
 const DEFAULT_ANALYSIS_FILTERS = () => ({ categoryId: 'all', accountId: 'all', dateFrom: '', dateTo: '', recordedFrom: '', recordedTo: '' });
@@ -77,6 +82,7 @@ let chartResizeTimer = null;
 const chartTouches = new Map();
 let chartDrag = null;
 let chartPinch = null;
+let chartMomentum = null;
 
 /* ---------- 基础工具 ---------- */
 
@@ -342,6 +348,7 @@ function activeFilterSummary() {
 /* ---------- 视图渲染入口 ---------- */
 
 function renderView({ preserveScroll = false } = {}) {
+  cancelChartMomentum();
   const y = window.scrollY || 0;
   let chartRatios = null;
   if (state.view === 'charts' && appEl.querySelector('.chart-scroller')) {
@@ -619,7 +626,7 @@ function chartZoomBarHtml() {
     <button type="button" class="icon-btn" data-action="chart-zoom-in" aria-label="放大时间轴">${icon('plus', 18)}</button>
     <button type="button" class="text-btn" data-action="chart-zoom-reset">还原</button>
   </div>
-  <p class="zoom-hint">在图表上双指捏合，或按住 Ctrl 滚轮缩放；左右滑动查看每个日期。</p>`;
+  <p class="zoom-hint">在图表上双指捏合，或按住 Ctrl 滚轮缩放；左右滑动或轻扫可带惯性查看每个日期。</p>`;
 }
 
 function viewCharts() {
@@ -748,6 +755,7 @@ function syncChartZoomUI() {
 }
 
 function drawCharts({ ratios, fresh = false } = {}) {
+  cancelChartMomentum();
   if (state.view !== 'charts') return;
   if (!fresh && ratios === undefined) ratios = captureChartScroll();
   const data = getChartData();
@@ -837,14 +845,63 @@ function chartScrollerFromTarget(target) {
   return target && target.closest ? target.closest('.chart-scroller') : null;
 }
 
+function cancelChartMomentum() {
+  const m = chartMomentum;
+  if (!m) return;
+  chartMomentum = null;
+  if (m.raf) cancelAnimationFrame(m.raf);
+}
+
+/** 手指抬起后按松手速度继续滚动，每帧按指数摩擦减速；到边界或速度足够小自动停止。 */
+function startChartMomentum(scroller, velocity) {
+  cancelChartMomentum();
+  if (!scroller || !Number.isFinite(velocity)) return;
+  let v = Math.max(-CHART_INERTIA_MAX_VELOCITY, Math.min(CHART_INERTIA_MAX_VELOCITY, velocity));
+  if (Math.abs(v) < CHART_INERTIA_MIN_VELOCITY) return;
+  const token = { scroller, raf: 0 };
+  chartMomentum = token;
+  let last = performance.now();
+  const step = (now) => {
+    if (chartMomentum !== token) return;
+    const dt = Math.min(40, Math.max(1, now - last));
+    last = now;
+    const before = scroller.scrollLeft;
+    scroller.scrollLeft = before + v * dt;
+    const after = scroller.scrollLeft;
+    if (Math.abs(after - before) < 0.05) { cancelChartMomentum(); return; }
+    v *= Math.exp(-CHART_INERTIA_FRICTION * dt);
+    if (Math.abs(v) < CHART_INERTIA_STOP_VELOCITY) { cancelChartMomentum(); return; }
+    token.raf = requestAnimationFrame(step);
+  };
+  token.raf = requestAnimationFrame(step);
+}
+
+/** 根据最近约 100ms 的触点样本求松手瞬时速度（px/ms）；停顿后再松手不产生惯性。 */
+function chartDragReleaseVelocity(drag) {
+  const samples = drag && drag.samples;
+  if (!samples || samples.length < 2) return 0;
+  const last = samples[samples.length - 1];
+  if (performance.now() - last.t > 90) return 0;
+  let first = samples[0];
+  for (let i = 0; i < samples.length - 1; i++) {
+    if (last.t - samples[i].t <= 100) { first = samples[i]; break; }
+  }
+  const dt = last.t - first.t;
+  if (dt < 4) return 0;
+  const vx = (last.x - first.x) / dt;
+  return Number.isFinite(vx) ? vx : 0;
+}
+
 function handleChartPointerDown(e) {
   if (e.pointerType === 'mouse') return;
   const sc = chartScrollerFromTarget(e.target);
   if (!sc) return;
+  // 触到图表立即接住仍在惯性滚动的列表，避免和新的手势打架。
+  cancelChartMomentum();
   chartTouches.set(e.pointerId, { x: e.clientX, y: e.clientY, scroller: sc });
   try { sc.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
   if (chartTouches.size === 1) {
-    chartDrag = { scroller: sc, pointerId: e.pointerId, startX: e.clientX, startScroll: sc.scrollLeft, moved: false };
+    chartDrag = { scroller: sc, pointerId: e.pointerId, startX: e.clientX, startScroll: sc.scrollLeft, moved: false, samples: [{ x: e.clientX, t: performance.now() }] };
     chartPinch = null;
   } else if (chartTouches.size === 2) {
     const pts = [...chartTouches.values()];
@@ -866,9 +923,12 @@ function handleChartPointerMove(e) {
     const next = clampChartZoom(chartPinch.zoom * (dist / chartPinch.dist));
     if (Math.abs(next - state.chartZoom) > 0.002) setChartZoom(next);
   } else if (chartDrag && chartDrag.pointerId === e.pointerId) {
+    const now = performance.now();
     const dx = e.clientX - chartDrag.startX;
     if (Math.abs(dx) > 4) chartDrag.moved = true;
     if (chartDrag.moved) chartDrag.scroller.scrollLeft = chartDrag.startScroll - dx;
+    chartDrag.samples.push({ x: e.clientX, t: now });
+    while (chartDrag.samples.length > 2 && now - chartDrag.samples[0].t > 100) chartDrag.samples.shift();
   }
 }
 
@@ -881,8 +941,14 @@ function handleChartPointerEnd(e) {
   try { if (p.scroller.hasPointerCapture && p.scroller.hasPointerCapture(e.pointerId)) p.scroller.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
   if (chartTouches.size < 2) chartPinch = null;
   if (chartTouches.size === 0) {
-    if (chartDrag && chartDrag.pointerId === e.pointerId && !chartDrag.moved && e.type === 'pointerup' && wasSingle) {
-      handleChartTap(chartDrag.scroller, e.clientX);
+    const drag = chartDrag;
+    if (drag && drag.pointerId === e.pointerId && e.type === 'pointerup' && wasSingle) {
+      if (!drag.moved) {
+        handleChartTap(drag.scroller, e.clientX);
+      } else {
+        const fingerVx = chartDragReleaseVelocity(drag);
+        if (fingerVx) startChartMomentum(drag.scroller, -fingerVx);
+      }
     }
     chartDrag = null;
   }
@@ -893,6 +959,7 @@ function handleChartWheel(e) {
   const sc = chartScrollerFromTarget(e.target);
   if (!sc) return;
   e.preventDefault();
+  cancelChartMomentum();
   if (!e.deltaY) return;
   zoomChartBy(Math.exp(-e.deltaY * 0.0018));
 }
